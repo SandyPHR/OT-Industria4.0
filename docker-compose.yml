@@ -1,0 +1,131 @@
+services:
+  mosquitto:
+    image: eclipse-mosquitto:latest
+    container_name: mqtt-broker
+    ports:
+      - "1883:1883"
+      - "9001:9001"
+    volumes:
+      - ./mosquitto/config:/mosquitto/config
+      - ./mosquitto/data:/mosquitto/data
+      - ./mosquitto/log:/mosquitto/log
+    networks:
+      - ot-it-network
+    restart: unless-stopped
+
+  plc-reader:
+    build:
+      context: ./plc-reader
+    container_name: plc-reader-ot
+    environment:
+      PLC_IP: "192.168.100.3"
+      PLC_RACK: "0"
+      PLC_SLOT: "1"
+      MQTT_HOST: "mosquitto"
+      MQTT_PORT: "1883"
+      MQTT_TOPIC: "ot/plc/status"
+      READ_INTERVAL: "2"
+      SIMULATE_IF_NO_PLC: "1"
+      PLC_MODE: "real"   # sim / real / "" (auto)
+    depends_on:
+      - mosquitto
+    networks:
+      - ot-it-network
+    restart: unless-stopped
+
+  influxdb:
+    image: influxdb:2.7
+    container_name: influxdb
+    ports:
+      - "8086:8086"
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: ignacio
+      DOCKER_INFLUXDB_INIT_PASSWORD: superseguro123
+      DOCKER_INFLUXDB_INIT_ORG: ot-it-org
+      DOCKER_INFLUXDB_INIT_BUCKET: plc_bucket
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: super-token-ot-it
+    volumes:
+      - ./influxdb/data:/var/lib/influxdb2
+      - ./influxdb/config:/etc/influxdb2
+    networks:
+      - ot-it-network
+    restart: unless-stopped
+
+  influxdb-it:
+    image: influxdb:2.7
+    container_name: influxdb-it
+    ports:
+      - "8088:8086"
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: ignacio
+      DOCKER_INFLUXDB_INIT_PASSWORD: superseguro123
+      DOCKER_INFLUXDB_INIT_ORG: tu_org_it
+      DOCKER_INFLUXDB_INIT_BUCKET: plc_bucket_it
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: token_it
+    volumes:
+      - ./influxdb-it/data:/var/lib/influxdb2
+      - ./influxdb-it/config:/etc/influxdb2
+    networks:
+      - ot-it-network
+    restart: unless-stopped
+
+  it-writer-influx:
+    build:
+      context: ./it-writer-influx
+    container_name: it-writer-influx
+    environment:
+      MQTT_HOST: "mosquitto"
+      MQTT_PORT: "1883"
+      MQTT_TOPIC: "ot/plc/status"
+      INFLUX_URL: "http://influxdb:8086"
+      INFLUX_TOKEN: "super-token-ot-it"
+      INFLUX_ORG: "ot-it-org"
+      INFLUX_BUCKET: "plc_bucket"
+      INFLUX_URL_IT: "http://influxdb-it:8086"
+      INFLUX_TOKEN_IT: "token_it"
+      INFLUX_ORG_IT: "tu_org_it"
+      INFLUX_BUCKET_IT: "plc_bucket_it"
+    depends_on:
+      - mosquitto
+      - influxdb
+      - influxdb-it
+    networks:
+      - ot-it-network
+    restart: unless-stopped
+
+  it-writer-sqlite:
+    build:
+      context: ./it-writer-sqlite
+    container_name: it-writer-sqlite
+    environment:
+      MQTT_HOST: "mosquitto"
+      MQTT_PORT: "1883"
+      MQTT_TOPIC: "ot/plc/status"
+      SQLITE_PATH: "/data/plc_data.db"
+    volumes:
+      - ./sqlite-data:/data
+    depends_on:
+      - mosquitto
+    networks:
+      - ot-it-network
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: "admin"
+      GF_SECURITY_ADMIN_PASSWORD: "admin"
+    volumes:
+      - ./grafana-data:/var/lib/grafana
+    networks:
+      - ot-it-network
+    restart: unless-stopped
+
+networks:
+  ot-it-network:
+    driver: bridge
